@@ -6,7 +6,7 @@ It isn't on the App Store. You install it yourself with **SideStore**, which tak
 
 **Contents:** [What you need](#what-you-need) · [1. Install SideStore](#part-1--install-sidestore-one-time-15-min-needs-a-computer-once) · [2. Install Flix](#part-2--install-flix-2-min-on-your-iphone) · [3. Movie-info key](#part-3--add-a-free-movie-info-key-3-min) · [Keep it working](#keeping-it-working) · [If Flix expired or won't refresh](#if-flix-expired-or-wont-refresh) · [Using the app](#using-the-app) · [Troubleshooting](#troubleshooting)
 
-Running this repo? See the [owner notes](docs/owner.md).
+The app's code is in [`flix-code`](flix-code).
 
 ---
 
@@ -173,6 +173,6 @@ LocalDevVPN 1.3 changed its addresses, and on iOS 27 SideStore can't reach the p
 | No subtitles in Flix's player | **Audio & Subtitles** → pick a language. If the list is empty, try another player (**P1**) or **Use the site's controls**. |
 | Video doesn't start / black screen | Tap **P1** and try another player. If the screen stays black, use **⋯ → Show full page**. |
 | Doesn't resume where I left off | The player may hide its video from the app; the episode is still remembered. |
-| Site won't load | **Settings → Check again**. If the address is still wrong, the owner can set it by hand ([owner notes](docs/owner.md#when-the-address-changes)). |
+| Site won't load | **Settings → Check again**. If the address is still wrong, the owner can set it by hand. |
 
 **Safety:** don't install anything or allow notifications the site asks for, and don't enter personal details on it.

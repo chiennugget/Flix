@@ -18,7 +18,8 @@ from urllib.parse import urlparse
 
 import requests
 
-CONFIG = Path(__file__).resolve().parent.parent / "domain.json"
+# domain.json stays at the top of the repo, where installed apps read it
+CONFIG = Path(__file__).resolve().parents[2] / "domain.json"
 
 # Old addresses that usually point to the newest one. The saved address is
 # always checked first; add more here if you spot them.
