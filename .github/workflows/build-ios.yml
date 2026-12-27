@@ -4,7 +4,7 @@ on:
   push:
     branches: [main, "claude/**"]
     paths:
-      - "ios/**"
+      - "flix-code/ios/**"
       - ".github/workflows/build-ios.yml"
   workflow_dispatch:
 
@@ -29,11 +29,11 @@ jobs:
         run: brew install xcodegen
 
       - name: Generate Xcode project
-        working-directory: ios
+        working-directory: flix-code/ios
         run: xcodegen generate
 
       - name: Build (unsigned; SideStore signs it on your phone)
-        working-directory: ios
+        working-directory: flix-code/ios
         env:
           TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
         run: |
@@ -45,7 +45,7 @@ jobs:
             -quiet build
 
       - name: Package Flix.ipa and apps.json
-        working-directory: ios
+        working-directory: flix-code/ios
         run: |
           mkdir -p dist/Payload
           cp -R build/Build/Products/Release-iphoneos/Flix.app dist/Payload/
@@ -56,8 +56,8 @@ jobs:
         with:
           name: Flix-${{ env.VERSION }}
           path: |
-            ios/dist/Flix.ipa
-            ios/dist/apps.json
+            flix-code/ios/dist/Flix.ipa
+            flix-code/ios/dist/apps.json
 
       # Only main publishes. Branch builds just compile (and keep the .ipa as
       # a workflow artifact), so unmerged changes never reach SideStore.
@@ -66,7 +66,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$TAG" ios/dist/Flix.ipa ios/dist/apps.json \
+          gh release create "$TAG" flix-code/ios/dist/Flix.ipa flix-code/ios/dist/apps.json \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest \
             --title "Flix $VERSION" \
             --notes "Built from ${GITHUB_REF_NAME} at ${GITHUB_SHA::7}. Install or update through SideStore using the source https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/apps.json"
