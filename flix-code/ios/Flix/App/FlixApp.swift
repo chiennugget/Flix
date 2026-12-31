@@ -109,6 +109,8 @@ enum Keys {
     static let nativeFullscreen = "nativeFullscreen"
     /// Subtitle language picked for players that remember it themselves (vidcore.io).
     static let siteSubtitleLanguage = "siteSubtitleLanguage"
+    /// Turn on English subtitles whenever a video starts.
+    static let subtitlesAlwaysOn = "subtitlesAlwaysOn"
     static let profileName = "profileName"
     static let defaultConfigURL = "https://chiennugget.github.io/flix-launcher/domain.json"
     static let rawConfigURL = "https://raw.githubusercontent.com/chiennugget/flix-launcher/main/domain.json"

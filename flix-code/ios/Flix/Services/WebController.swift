@@ -79,6 +79,9 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
     /// Hides the site player's own control bar inside its frames while Flix's
     /// controls are on, so the two sets don't sit on top of each other.
     private(set) var siteControlsHidden = false
+    /// Start players that remember a language themselves (vidcore.io) in English
+    /// when nothing else was picked. Turning subtitles off ends it for this visit.
+    var subtitlesOnByDefault = false
     /// The page's other scripts, kept so the hide flag's script can be swapped.
     private var baseScripts: [WKUserScript] = []
 
@@ -194,7 +197,9 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
                                            injectionTime: .atDocumentStart, forMainFrameOnly: false))
         // vidcore.io loads the subtitle language saved in its storage, which doesn't
         // last between player sessions; put Flix's saved pick back before it starts.
-        if let code = UserDefaults.standard.string(forKey: Keys.siteSubtitleLanguage) {
+        var saved = UserDefaults.standard.string(forKey: Keys.siteSubtitleLanguage)
+        if subtitlesOnByDefault, (saved ?? "").isEmpty { saved = "en" }
+        if let code = saved {
             let set = code.isEmpty ? "localStorage.removeItem('language')" : "localStorage.setItem('language', '\(code)')"
             content.addUserScript(WKUserScript(
                 source: "if (/(^|\\.)vidcore\\.io$/.test(location.hostname)) { try { \(set); } catch (e) {} }",
@@ -242,6 +247,23 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
                     continuation.resume(returning: tracks)
                 } else {
                     continuation.resume(returning: MediaTracks())
+                }
+            }
+        }
+    }
+
+    /// Turns on English subtitles if the player has them and they're off:
+    /// "on" or "picked" when done, "noenglish" or "none" when there's nothing
+    /// to turn on yet, "opened" when it opened the player's menu to look inside.
+    func autoSubtitles(openMenu: Bool, in frame: WKFrameInfo) async -> String {
+        guard let webView else { return "none" }
+        return await withCheckedContinuation { continuation in
+            webView.evaluateJavaScript("window.__flixCmd ? window.__flixCmd('auto', \(openMenu ? 1 : 0)) : ''",
+                                       in: frame, in: .page) { result in
+                if case .success(let value) = result, let text = value as? String, !text.isEmpty {
+                    continuation.resume(returning: text)
+                } else {
+                    continuation.resume(returning: "none")
                 }
             }
         }
@@ -334,6 +356,7 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
                 // The player's own storage doesn't last between sessions, so Flix keeps the pick.
                 let code = (body["code"] as? String ?? "").filter { $0.isLetter || $0 == "-" }.prefix(8)
                 UserDefaults.standard.set(String(code), forKey: Keys.siteSubtitleLanguage)
+                if code.isEmpty { subtitlesOnByDefault = false }
                 if let content = webView?.configuration.userContentController { installScripts(in: content) }
             default:
                 break
@@ -449,6 +472,9 @@ enum Scripts {
       // what turns subtitles on. The menu is in the page even while closed:
       // a list whose first entry is "Off", followed by the languages. The
       // picked entry is the one styled differently from the others.
+      // Some players word that entry differently; those lists only count if
+      // they also name a real language, since "None" can head any menu.
+      var offWords = /^(off|none|disabled?|turn off|no (subtitles?|captions?)|(subtitles?|captions?)( are)? off)$/;
       var notLanguage = /upload|custom|search|opensub|appearance|setting|style|size|color|colour|delay|sync/i;
       // Class plus the icon's shapes, attributes sorted (React may reorder them).
       function sigOf(el) {
@@ -476,7 +502,8 @@ enum Scripts {
         var best = null;
         var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
         for (var n = walker.nextNode(); n; n = walker.nextNode()) {
-          if (n.textContent.trim().toLowerCase() !== 'off') continue;
+          var offWord = n.textContent.trim().toLowerCase();
+          if (!offWords.test(offWord)) continue;
           // Climb to the list: the first ancestor with other entries (with text)
           // beside the "Off" row. A row's own icon has no text, so it doesn't count.
           var row = n.parentElement, list = null;
@@ -489,15 +516,20 @@ enum Scripts {
             row = parent;
           }
           if (!list) continue;
-          var items = [];
+          var items = [], said = null;
           for (var c = 0; c < list.children.length; c++) {
             var el = list.children[c];
             if (el === row) continue;
             var label = (el.textContent || '').trim();
+            // Video.js adds ", selected" to the picked entry for screen readers.
+            var marked = /,\s*selected$/i.test(label);
+            if (marked) label = label.replace(/,\s*selected$/i, '');
             if (!label || label.length > 40 || notLanguage.test(label)) continue;
+            if (marked) said = items.length;
             items.push({ el: el, l: prettyLanguage(label) });
           }
           if (!items.length || (best && best.items.length >= items.length)) continue;
+          if (offWord !== 'off' && !items.some(function (it) { return namesLanguage(it.l); })) continue;
           // Picked entry: the one whose style differs from all the others.
           var rows = [row].concat(items.map(function (it) { return it.el; }));
           var counts = {}, sigs = rows.map(sigOf);
@@ -505,9 +537,106 @@ enum Scripts {
           var odd = sigs.filter(function (s) { return counts[s] === 1; });
           var sel = null;
           if (odd.length === 1 && rows.length > 2) sel = sigs.indexOf(odd[0]) - 1; // -1 = Off
-          best = { off: row, items: items, sel: sel };
+          best = { off: row, items: items, sel: said !== null ? said : sel };
         }
         return best;
+      }
+      function namesLanguage(label) {
+        return !!codeFor(String(label).replace(/[\[\-\u2013|:].*$/, '').replace(/\d+\s*$/, ''));
+      }
+      // Players with a script of their own that lists and switches subtitles.
+      // Used before the video's tracks: those are often empty in these players,
+      // or a copy that does nothing when switched.
+      function apiSubs() {
+        if (rememberedLanguage) return null;
+        try {
+          var jw = typeof window.jwplayer === 'function' ? window.jwplayer() : null;
+          // JW Player's first entry is always "Off".
+          var caps = jw && jw.getCaptionsList ? jw.getCaptionsList() || [] : [];
+          if (caps.length > 1) {
+            var now = jw.getCurrentCaptions();
+            return {
+              items: caps.slice(1).map(function (c, k) {
+                return { l: c.label || c.language || ('Subtitles ' + (k + 1)), g: c.language || '', on: now === k + 1,
+                  pick: function () { jw.setCurrentCaptions(k + 1); } };
+              }),
+              off: function () { jw.setCurrentCaptions(0); }
+            };
+          }
+        } catch (e) {}
+        var lists = [];
+        try {
+          var vidstack = document.querySelectorAll('media-player');
+          for (var i = 0; i < vidstack.length; i++) lists.push(vidstack[i].textTracks);
+          var vjs = window.videojs && window.videojs.getPlayers ? window.videojs.getPlayers() : {};
+          for (var id in vjs) { if (vjs[id] && vjs[id].textTracks) lists.push(vjs[id].textTracks()); }
+        } catch (e) {}
+        for (var n = 0; n < lists.length; n++) {
+          var found = [];
+          for (var t = 0; lists[n] && t < lists[n].length; t++) { if (isText(lists[n][t])) found.push(lists[n][t]); }
+          if (found.length) return fromTracks(found);
+        }
+        return null;
+      }
+      function fromTracks(found) {
+        function show(pick) { found.forEach(function (t) { t.mode = t === pick ? 'showing' : 'disabled'; }); }
+        return {
+          items: found.map(function (t, k) {
+            return { l: t.label || t.language || ('Subtitles ' + (k + 1)), g: t.language || '', on: t.mode === 'showing',
+              pick: function () { show(t); } };
+          }),
+          off: function () { show(null); }
+        };
+      }
+      // Some players only build their subtitle menu once its button is pressed.
+      // Only a button that says it opens something: a plain on/off button could
+      // turn off subtitles that are already showing. Only while the site's
+      // controls are hidden, so no menu pops up on screen, and once per video.
+      var menuOpenedFor = null;
+      function openSubtitleMenu(v) {
+        if (window.__flixHideSiteControls !== true || menuOpenedFor === v) return false;
+        var els = document.querySelectorAll('button, [role="button"]');
+        for (var i = 0; i < els.length; i++) {
+          var el = els[i];
+          var name = [el.getAttribute('aria-label'), el.getAttribute('title'), el.getAttribute('class'),
+            (el.textContent || '').trim().slice(0, 30)].join(' ');
+          if (!/subtitle|caption|(^|[\s_-])cc([\s_-]|$)/i.test(name) || notLanguage.test(name)) continue;
+          if (!el.hasAttribute('aria-haspopup') && el.getAttribute('aria-expanded') !== 'false') continue;
+          menuOpenedFor = v;
+          try {
+            el.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0 }));
+            el.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, cancelable: true, button: 0 }));
+          } catch (e) {}
+          // Menus that opened on the press would close again on the click.
+          if (el.getAttribute('aria-expanded') !== 'true') el.click();
+          return true;
+        }
+        return false;
+      }
+      function captionsShowing() {
+        var caps = document.querySelectorAll(capSel + ', [data-flix-cap]');
+        for (var i = 0; i < caps.length; i++) { if ((caps[i].textContent || '').trim()) return true; }
+        return false;
+      }
+      // Turns on English subtitles, for "Always show subtitles" in Settings.
+      function autoSubs(v, openMenu) {
+        var list = trackList(v).text;
+        if (!list.length) {
+          if (captionsShowing()) return 'on';
+          return openMenu && openSubtitleMenu(v) ? 'opened' : 'none';
+        }
+        var english = list.filter(function (t) {
+          return /^(en|eng)([-_]|$)/i.test(t.g || '') || /\benglish\b|^(en|eng)\b/i.test(t.l);
+        });
+        if (!english.length) return 'noenglish';
+        // Starts in its saved language by itself; picking would reload it.
+        if (rememberedLanguage && list[0].i < 1000) return 'on';
+        if (english.some(function (t) { return t.on; })) return 'on';
+        // Full dialogue first, not only signs or sound descriptions.
+        var plain = english.filter(function (t) { return !/forced|sign|song|commentary|sdh|\bcc\b|hearing/i.test(t.l); });
+        var full = english.filter(function (t) { return !/forced|sign|song|commentary/i.test(t.l); });
+        window.__flixCmd('text', (plain[0] || full[0] || english[0]).i);
+        return 'picked';
       }
       function trackList(v) {
         var out = { text: [], audio: [] };
@@ -516,11 +645,17 @@ enum Scripts {
           // 1000 + position, so the 'text' command knows it's a site menu entry.
           site.items.forEach(function (it, k) { out.text.push({ i: 1000 + k, l: it.l, on: site.sel === k }); });
         }
+        var api = site ? null : apiSubs();
+        if (api) {
+          // 2000 + position: switched through the player's own script.
+          api.items.forEach(function (it, k) { out.text.push({ i: 2000 + k, l: it.l, g: it.g, on: it.on }); });
+        }
         var tt = v.textTracks || [];
-        for (var i = 0; i < tt.length && !site; i++) {
+        for (var i = 0; i < tt.length && !site && !api; i++) {
           if (isText(tt[i])) {
             var loaded = rememberedLanguage && tt[i].cues && tt[i].cues.length > 0;
-            out.text.push({ i: i, l: tt[i].label || tt[i].language || ('Subtitles ' + (i + 1)), on: tt[i].mode === 'showing' || !!loaded });
+            out.text.push({ i: i, l: tt[i].label || tt[i].language || ('Subtitles ' + (i + 1)), g: tt[i].language || '',
+              on: tt[i].mode === 'showing' || !!loaded });
           }
         }
         var at = v.audioTracks;
@@ -571,6 +706,7 @@ enum Scripts {
         var v = mainVideo();
         if (!v) return '';
         if (cmd === 'tracks') return JSON.stringify(trackList(v));
+        if (cmd === 'auto') return autoSubs(v, arg === 1);
         if (cmd === 'toggle') {
           if (v.paused) { var p = v.play(); if (p && p.catch) p.catch(function () {}); } else { v.pause(); }
         } else if (cmd === 'seek') {
@@ -586,6 +722,10 @@ enum Scripts {
           if (pick) pick.click();
         } else if (cmd === 'text' && rememberedLanguage && pickRemembered(v, arg)) {
           return '';
+        } else if (cmd === 'text' && apiSubs()) {
+          var api = apiSubs();
+          if (arg < 0) api.off();
+          else if (api.items[arg - 2000]) api.items[arg - 2000].pick();
         } else if (cmd === 'text') {
           var tt = v.textTracks || [];
           for (var k = 0; k < tt.length; k++) { if (isText(tt[k])) tt[k].mode = (k === arg) ? 'showing' : 'disabled'; }
@@ -658,7 +798,8 @@ enum Scripts {
         ' html[data-flix-haskeep] [data-flix-cap], html[data-flix-haskeep] [data-flix-cap] *' +
         ' { visibility: visible !important; }';
       var capSel = '.jw-captions, .jw-text-track-container, .vjs-text-track-display, .plyr__captions, ' +
-        '.art-subtitle, .dplayer-subtitle, .mejs__captions-layer, .fluid_subtitles_container';
+        '.art-subtitle, .dplayer-subtitle, .mejs__captions-layer, .fluid_subtitles_container, ' +
+        '.vds-captions, media-captions';
       var keepEl = null;
       function markKeep(el) {
         if (keepEl === el && el.isConnected && el.hasAttribute('data-flix-keep') &&

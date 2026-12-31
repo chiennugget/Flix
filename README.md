@@ -146,7 +146,7 @@ LocalDevVPN 1.3 changed its addresses, and on iOS 27 SideStore can't reach the p
 - **P1** (top right) switches between the site's players. If nothing plays after about 15 seconds, **Not playing? Try Player 2** appears. The app remembers which player worked for each show.
 - **🔓** locks the screen against accidental taps.
 - Bottom row: **Speed**, **Episodes** (switch episode without leaving), **Audio & Subtitles** and **Next Episode**.
-- **Subtitles:** pick a language under **Audio & Subtitles**. They show under Flix's controls and move up while the controls are visible. If a player has no list there, choose **Use the site's controls** to use the site's own menu; tap **Flix controls** to come back.
+- **Subtitles:** English turns on by itself when the player has it. Change language or turn it off under **Audio & Subtitles**, or for good in **Settings → Playback**. If a player has no list there, tap **Try Player 2**, or choose **Use the site's controls** to use the site's own menu; tap **Flix controls** to come back.
 - **Up next:** near the end of an episode, a 10-second countdown starts the next one. Turn it off in **Settings → Playback**.
 - **⋯** has **Show full page**, **Reload**, **Open in Brave**, **Copy link** and **Forget saved page for this**.
 
@@ -170,7 +170,7 @@ LocalDevVPN 1.3 changed its addresses, and on iOS 27 SideStore can't reach the p
 | Play opens a search or 404 page | Pick the right result. It's remembered after the first play. |
 | Play opens the wrong page every time | In the player: **⋯ → Forget saved page for this**, then play again. |
 | Subtitles show twice, or the site's player appears instead of Flix's | Turn off **Settings → Playback → Use iPhone fullscreen player**. |
-| No subtitles in Flix's player | **Audio & Subtitles** → pick a language. If the list is empty, try another player (**P1**) or **Use the site's controls**. |
+| No subtitles in Flix's player | Wait a few seconds, then **Audio & Subtitles** → pick a language. If the list is empty, try another player (**P1**) or **Use the site's controls**. Subtitles come from each player, so some titles may have none. |
 | Video doesn't start / black screen | Tap **P1** and try another player. If the screen stays black, use **⋯ → Show full page**. |
 | Doesn't resume where I left off | The player may hide its video from the app; the episode is still remembered. |
 | Site won't load | **Settings → Check again**. If the address is still wrong, the owner can set it by hand. |

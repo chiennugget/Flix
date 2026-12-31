@@ -93,6 +93,10 @@ struct SpeedPanel: View {
 
 struct AudioSubtitlesPanel: View {
     let tracks: MediaTracks?
+    let player: Int
+    /// The next player to offer when this one has no subtitles.
+    let nextPlayer: Int?
+    let onNextPlayer: (Int) -> Void
     let onText: (Int) -> Void
     let onAudio: (Int) -> Void
     let onSiteControls: () -> Void
@@ -130,24 +134,33 @@ struct AudioSubtitlesPanel: View {
 
     private var fallback: some View {
         VStack(spacing: 12) {
-            Text("Subtitles are built into this player").font(.system(size: 17, weight: .bold))
-            Text("Switch to the site's own controls to turn captions on or pick a language. Tap “Flix controls” to come back.")
+            Text("No subtitles found on Player \(player)").font(.system(size: 17, weight: .bold))
+            Text("Each player has its own subtitles, so another one may have them. You can also check this player's own menu with the site's controls; tap “Flix controls” to come back.")
                 .font(.system(size: 14))
                 .foregroundStyle(Color(white: 0.7))
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 420)
-            Button(action: onSiteControls) {
-                Text("Use the site's controls")
-                    .font(.system(size: 15, weight: .bold))
-                    .foregroundStyle(.black)
-                    .padding(.horizontal, 18)
-                    .frame(height: 40)
-                    .background(.white, in: RoundedRectangle(cornerRadius: 6))
+            HStack(spacing: 10) {
+                if let nextPlayer {
+                    fallbackButton("Try Player \(nextPlayer)", primary: true) { onNextPlayer(nextPlayer) }
+                }
+                fallbackButton("Use the site's controls", primary: nextPlayer == nil, action: onSiteControls)
             }
-            .buttonStyle(PressableStyle())
             .padding(.top, 6)
         }
         .padding(.horizontal, 40)
+    }
+
+    private func fallbackButton(_ label: String, primary: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(label)
+                .font(.system(size: 15, weight: .bold))
+                .foregroundStyle(primary ? .black : .white)
+                .padding(.horizontal, 18)
+                .frame(height: 40)
+                .background(primary ? .white : Color(white: 0.25), in: RoundedRectangle(cornerRadius: 6))
+        }
+        .buttonStyle(PressableStyle())
     }
 
     private func column<Rows: View>(_ title: String, @ViewBuilder rows: () -> Rows) -> some View {

@@ -123,6 +123,7 @@ struct MovieDetail: Decodable {
     let backdropPath: String?
     let releaseDate: String?
     let runtime: Int?
+    let originalLanguage: String?
     let voteAverage: Double?
     let genres: [Genre]?
     let credits: Credits?
@@ -145,6 +146,7 @@ struct ShowDetail: Decodable {
     let backdropPath: String?
     let firstAirDate: String?
     let numberOfSeasons: Int?
+    let originalLanguage: String?
     let voteAverage: Double?
     let genres: [Genre]?
     let seasons: [SeasonSummary]?

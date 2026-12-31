@@ -7,6 +7,7 @@ struct SettingsView: View {
     @AppStorage(Keys.tmdbKey) private var tmdbKey = ""
     @AppStorage(Keys.configURL) private var configURL = ""
     @AppStorage(Keys.autoplayNext) private var autoplayNext = true
+    @AppStorage(Keys.subtitlesAlwaysOn) private var subtitlesAlwaysOn = true
     @AppStorage(Keys.nativeFullscreen) private var nativeFullscreen = false
     @AppStorage(Keys.profileName) private var profileName = "You"
     @Environment(\.dismiss) private var dismiss
@@ -72,11 +73,12 @@ struct SettingsView: View {
 
                 Section {
                     Toggle("Autoplay next episode", isOn: $autoplayNext)
+                    Toggle("Always show English subtitles", isOn: $subtitlesAlwaysOn)
                     Toggle("Use iPhone fullscreen player", isOn: $nativeFullscreen)
                 } header: {
                     Text("Playback")
                 } footer: {
-                    Text("Autoplay: near the end of an episode, a 10-second countdown starts the next one on the same player.\n\nFullscreen: off uses Flix's own controls over the site's video. On uses the iPhone's own player, which has picture-in-picture but can show subtitles twice. Applies the next time you open a video.")
+                    Text("Autoplay: near the end of an episode, a 10-second countdown starts the next one on the same player.\n\nSubtitles: turned on when a video starts, if the site's player has them in English.\n\nFullscreen: off uses Flix's own controls over the site's video. On uses the iPhone's own player, which has picture-in-picture but can show subtitles twice. Applies the next time you open a video.")
                 }
 
                 Section("Advanced") {

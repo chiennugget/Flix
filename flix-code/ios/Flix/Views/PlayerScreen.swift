@@ -18,6 +18,7 @@ struct PlayerScreen: View {
     @AppStorage("playerOnly") private var playerOnly = true
     @AppStorage(Keys.autoplayNext) private var autoplayNext = true
     @AppStorage(Keys.nativeFullscreen) private var nativeFullscreen = false
+    @AppStorage(Keys.subtitlesAlwaysOn) private var subtitlesAlwaysOn = true
     @AppStorage(Keys.tmdbKey) private var tmdbKey = ""
 
     @State private var startURL: URL?
@@ -59,6 +60,14 @@ struct PlayerScreen: View {
     @State private var scrubbing: Double?
     @State private var panel: PlayerPanel?
     @State private var tracks: MediaTracks?
+    @State private var tracksTask: Task<Void, Never>?
+    /// Turns English subtitles on once per loaded video.
+    @State private var subtitleTask: Task<Void, Never>?
+    /// "Off" was picked in the panel: leave them off until the player closes.
+    @State private var subtitlesTurnedOff = false
+    /// The suggested player is for its subtitles, not because nothing plays.
+    @State private var suggestedForSubtitles = false
+    @State private var originalLanguage: String?
     @State private var locked = false
     @State private var lockArmed = false
     @State private var lockHintTask: Task<Void, Never>?
@@ -127,6 +136,8 @@ struct PlayerScreen: View {
             loadingLimitTask?.cancel()
             revealTask?.cancel()
             lockHintTask?.cancel()
+            subtitleTask?.cancel()
+            tracksTask?.cancel()
             saveNow()
             web.teardown()
             if let originalBrightness { Self.screen?.brightness = originalBrightness }
@@ -507,7 +518,14 @@ struct PlayerScreen: View {
                 closePanel()
             }
         case .audio:
-            AudioSubtitlesPanel(tracks: tracks) { index in
+            AudioSubtitlesPanel(tracks: tracks, player: player,
+                                nextPlayer: player < playerCount ? player + 1 : nil) { next in
+                closePanel()
+                switchPlayer(to: next)
+            } onText: { index in
+                // A pick by hand wins over turning English on.
+                subtitleTask?.cancel()
+                subtitlesTurnedOff = index < 0
                 send("text", Double(index))
                 if let t = tracks {
                     tracks = MediaTracks(text: t.text.map { .init(i: $0.i, l: $0.l, on: $0.i == index) }, audio: t.audio)
@@ -541,12 +559,22 @@ struct PlayerScreen: View {
         hideControlsTask?.cancel()
         if p == .audio {
             tracks = nil
-            Task {
-                if let frame = videoFrame {
-                    let found = await web.tracks(in: frame)
-                    tracks = found
-                } else {
-                    tracks = MediaTracks()
+            tracksTask?.cancel()
+            // Players often load their subtitle list a few seconds in, so keep
+            // looking for a while instead of deciding on the first try.
+            tracksTask = Task {
+                for attempt in 0..<10 {
+                    if attempt > 0 { try? await Task.sleep(for: .seconds(1)) }
+                    guard !Task.isCancelled, panel == .audio else { return }
+                    var found = MediaTracks()
+                    if let frame = videoFrame { found = await web.tracks(in: frame) }
+                    guard !Task.isCancelled, panel == .audio else { return }
+                    if !found.text.isEmpty {
+                        tracks = found
+                        return
+                    }
+                    // Two seconds of spinner before saying there are none.
+                    if attempt >= 2 { tracks = found }
                 }
             }
         }
@@ -856,7 +884,7 @@ struct PlayerScreen: View {
 
     private func fallbackBanner(_ next: Int) -> some View {
         HStack(spacing: 12) {
-            Text("Not playing?").font(.footnote.weight(.semibold))
+            Text(suggestedForSubtitles ? "No English subtitles here" : "Not playing?").font(.footnote.weight(.semibold))
             Button {
                 switchPlayer(to: next)
             } label: {
@@ -932,6 +960,7 @@ struct PlayerScreen: View {
         rules = await AdBlocker.shared.rules()
 
         let site = self.site
+        web.subtitlesOnByDefault = subtitlesAlwaysOn
         web.isAllowed = { url in site.isSiteURL(url) }
         web.onVideo = { event in handle(event) }
         web.onURLChange = { url in urlChanged(url) }
@@ -982,12 +1011,14 @@ struct PlayerScreen: View {
                 let regular = all.filter { $0.seasonNumber > 0 }
                 seasons = regular.isEmpty ? all : regular
                 certification = show.certification
+                originalLanguage = show.originalLanguage
                 genreLine = show.genres?.prefix(3).map(\.name).joined(separator: ", ")
             }
             if let s = request.season { await loadEpisodeNames(season: s) }
         case .movie:
             if let movie = try? await client.movieFull(request.title.tmdbID) {
                 certification = movie.certification
+                originalLanguage = movie.originalLanguage
                 genreLine = movie.genres?.prefix(3).map(\.name).joined(separator: ", ")
             }
         }
@@ -1034,8 +1065,36 @@ struct PlayerScreen: View {
             guard !Task.isCancelled, !sawVideo else { return }
             let next = player + 1
             if next <= playerCount {
+                suggestedForSubtitles = false
                 withAnimation { suggestedPlayer = next }
             }
+        }
+    }
+
+    // MARK: Subtitles
+
+    /// Turns on English subtitles once the player has listed them. For a title
+    /// that isn't in English, offers the next player if this one has none.
+    private func turnOnSubtitles() {
+        guard subtitlesAlwaysOn, !subtitlesTurnedOff, subtitleTask == nil else { return }
+        subtitleTask = Task {
+            for attempt in 0..<12 {
+                try? await Task.sleep(for: .seconds(1))
+                guard !Task.isCancelled else { return }
+                guard let frame = videoFrame else { continue }
+                let result = await web.autoSubtitles(openMenu: attempt >= 3, in: frame)
+                if result == "on" || result == "picked" { return }
+            }
+            guard !Task.isCancelled, let originalLanguage, originalLanguage != "en" else { return }
+            guard player < playerCount else {
+                show("No English subtitles found on Player \(player)")
+                return
+            }
+            suggestedForSubtitles = true
+            withAnimation { suggestedPlayer = player + 1 }
+            try? await Task.sleep(for: .seconds(12))
+            guard !Task.isCancelled, suggestedForSubtitles else { return }
+            withAnimation { suggestedPlayer = nil }
         }
     }
 
@@ -1044,6 +1103,9 @@ struct PlayerScreen: View {
     /// this, switching players started over at 0:00 and then overwrote the
     /// saved position.)
     private func resetVideoState() {
+        subtitleTask?.cancel()
+        subtitleTask = nil
+        if suggestedForSubtitles { suggestedPlayer = nil }
         videoFrame = nil
         videoTime = 0
         videoDuration = 0
@@ -1115,6 +1177,7 @@ struct PlayerScreen: View {
             withAnimation { suggestedPlayer = nil }
             PlayerPrefs.set(player, for: request.title.key)
         }
+        turnOnSubtitles()
         // Ticks only feed the scrubber; progress is saved from the slower events.
         if event.kind == "tick" { return }
         let progress = Library.progress(for: request, in: context)
