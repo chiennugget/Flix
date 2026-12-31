@@ -207,7 +207,11 @@ final class HomeModel: ObservableObject {
         }
         if hero == nil { pickHero() }
         if rows.isEmpty, let failure { error = failure.localizedDescription }
-        if let color = await ImageTint.color(for: hero?.posterPath) {
+        // The page's tint matches the poster the card really shows.
+        var poster = hero?.posterPath
+        if let hero, let art = await HeroArt.load(for: hero, client: client) { poster = art.posterPath ?? poster }
+        guard loadedID == id else { return }
+        if let color = await ImageTint.color(for: poster) {
             withAnimation(.easeInOut(duration: 0.6)) { tint = color }
         }
     }
@@ -521,46 +525,110 @@ struct HeroCard: View {
     let onList: () -> Void
 
     @Environment(\.zoomNamespace) private var zoom
+    @AppStorage(Keys.tmdbKey) private var tmdbKey = ""
+    /// The title whose artwork has loaded, failed or taken too long.
+    @State private var settledKey: String?
 
     var body: some View {
-        ZStack(alignment: .bottom) {
-            poster
-            LinearGradient(colors: [.clear, .black.opacity(0.85)], startPoint: .top, endPoint: .bottom)
-                .frame(height: 190)
-                .allowsHitTesting(false)
-            VStack(spacing: 12) {
-                tagLine
-                HStack(spacing: 10) {
-                    FilledButton(title: title.type == .tv ? "Play Series" : "Play", systemImage: "play.fill", action: onPlay)
-                    Button(action: onList) {
-                        HStack(spacing: 7) {
-                            Image(systemName: inList ? "checkmark" : "plus")
-                                .font(.system(size: 17, weight: .bold))
-                                .contentTransition(.symbolEffect(.replace))
-                            Text("My List")
-                        }
-                        .font(.system(size: 16, weight: .bold))
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 42)
-                        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 7))
-                        .overlay(RoundedRectangle(cornerRadius: 7).fill(Color.white.opacity(0.1)))
-                    }
-                    .buttonStyle(PressableStyle(scale: 0.96))
-                }
-            }
-            .padding(16)
-        }
-        .aspectRatio(0.72, contentMode: .fit)
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(.white.opacity(0.16), lineWidth: 1))
-        .zoomSource("hero-\(title.key)", in: zoom)
-        .shadow(color: .black.opacity(0.55), radius: 25, y: 18)
-        .padding(.horizontal, 22)
+        card(settled: settledKey == title.key)
+            .task(id: title.key) { await loadArt() }
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(.white.opacity(0.16), lineWidth: 1))
+            .zoomSource("hero-\(title.key)", in: zoom)
+            .shadow(color: .black.opacity(0.55), radius: 25, y: 18)
+            .padding(.horizontal, 22)
     }
 
-    private var poster: some View {
+    @ViewBuilder
+    private func card(settled: Bool) -> some View {
+        if let art = HeroArt.cached(title), let path = art.posterPath {
+            ZStack(alignment: .bottom) {
+                poster(path)
+                LinearGradient(colors: [.clear, .black.opacity(0.88)], startPoint: .top, endPoint: .bottom)
+                    .frame(height: 270)
+                    .allowsHitTesting(false)
+                VStack(spacing: 12) {
+                    name(art).allowsHitTesting(false).accessibilityHidden(true)
+                    controls
+                }
+                .padding(16)
+            }
+            .aspectRatio(0.72, contentMode: .fit)
+        } else if settled {
+            // Only a poster with its title printed on it: show all of it, with
+            // the buttons underneath instead of over the title.
+            VStack(spacing: 0) {
+                poster(title.posterPath).aspectRatio(2.0 / 3.0, contentMode: .fit)
+                controls.padding(16)
+            }
+            .background(Color(white: 0.1))
+        } else {
+            Color(white: 0.09)
+                .aspectRatio(0.72, contentMode: .fit)
+                .modifier(Shimmer())
+        }
+    }
+
+    private func loadArt() async {
+        let key = title.key
+        guard settledKey != key else { return }
+        // On a slow connection, don't hold the card back for the artwork.
+        let limit = Task {
+            try? await Task.sleep(for: .seconds(3))
+            if !Task.isCancelled { settledKey = key }
+        }
+        if let client = TMDB.client(userKey: tmdbKey) { await HeroArt.load(for: title, client: client) }
+        limit.cancel()
+        guard !Task.isCancelled else { return }
+        withAnimation(.easeOut(duration: 0.3)) { settledKey = key }
+    }
+
+    @ViewBuilder
+    private func name(_ art: HeroArt) -> some View {
+        if let logo = art.logo {
+            Image(uiImage: logo)
+                .renderingMode(art.whiten ? .template : .original)
+                .resizable()
+                .scaledToFit()
+                .foregroundStyle(.white)
+                .frame(maxWidth: 250, maxHeight: 88)
+                .shadow(color: .black.opacity(0.5), radius: 6, y: 2)
+        } else {
+            Text(title.name)
+                .font(.system(size: 30, weight: .heavy))
+                .multilineTextAlignment(.center)
+                .lineLimit(2)
+                .minimumScaleFactor(0.7)
+                .shadow(color: .black.opacity(0.5), radius: 6, y: 2)
+        }
+    }
+
+    private var controls: some View {
+        VStack(spacing: 12) {
+            tagLine
+            HStack(spacing: 10) {
+                FilledButton(title: title.type == .tv ? "Play Series" : "Play", systemImage: "play.fill", action: onPlay)
+                Button(action: onList) {
+                    HStack(spacing: 7) {
+                        Image(systemName: inList ? "checkmark" : "plus")
+                            .font(.system(size: 17, weight: .bold))
+                            .contentTransition(.symbolEffect(.replace))
+                        Text("My List")
+                    }
+                    .font(.system(size: 16, weight: .bold))
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 42)
+                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 7))
+                    .overlay(RoundedRectangle(cornerRadius: 7).fill(Color.white.opacity(0.1)))
+                }
+                .buttonStyle(PressableStyle(scale: 0.96))
+            }
+        }
+    }
+
+    private func poster(_ path: String?) -> some View {
         let art: some View = Color.clear
-            .overlay { PosterImage(path: title.posterPath, name: title.name, size: "w780") }
+            .overlay { PosterImage(path: path, name: title.name, size: "w780") }
             .clipped()
             .contentShape(Rectangle())
             .onTapGesture(perform: onOpen)

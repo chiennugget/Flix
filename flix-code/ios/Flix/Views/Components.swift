@@ -577,6 +577,63 @@ enum ImageTint {
     }
 }
 
+/// Artwork for the big card on Home. Normal posters have the title printed
+/// at the bottom, where the card's buttons go, so the card uses a poster with
+/// no words on it and puts the title's logo above the buttons.
+@MainActor
+struct HeroArt {
+    /// nil when TMDB has no wordless poster for the title.
+    var posterPath: String?
+    var logo: UIImage?
+    /// A black logo would vanish into the card's dark fade: draw it in white.
+    var whiten = false
+
+    private static var cache: [String: HeroArt] = [:]
+
+    static func cached(_ title: Title) -> HeroArt? { cache[title.key] }
+
+    @discardableResult
+    static func load(for title: Title, client: TMDBClient) async -> HeroArt? {
+        if let cached = cache[title.key] { return cached }
+        // Not cached on failure, so the next visit tries again.
+        guard let images = try? await client.images(for: title) else { return nil }
+        var art = HeroArt()
+        art.posterPath = images.posters?.first { $0.iso6391 == nil }?.filePath
+        if art.posterPath != nil,
+           // UIImage can't read the SVG ones.
+           let path = images.logos?.first(where: { $0.iso6391 == "en" && $0.filePath.hasSuffix(".png") })?.filePath,
+           let url = TMDB.image(path, size: "w500"),
+           let result = try? await URLSession.shared.data(from: url),
+           let logo = UIImage(data: result.0) {
+            art.logo = logo
+            art.whiten = isDark(logo)
+        }
+        cache[title.key] = art
+        return art
+    }
+
+    /// Dark lettering on a clear background. Logos that fill their whole box
+    /// stay as they are: whitened, they'd be a blank rectangle.
+    private static func isDark(_ logo: UIImage) -> Bool {
+        let side = 32
+        guard let image = logo.cgImage,
+              let context = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
+                                      space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+        context.draw(image, in: CGRect(x: 0, y: 0, width: side, height: side))
+        guard let bytes = context.data?.assumingMemoryBound(to: UInt8.self) else { return false }
+        var light = 0.0, alpha = 0.0
+        for i in stride(from: 0, to: side * side * 4, by: 4) {
+            light += 0.299 * Double(bytes[i]) + 0.587 * Double(bytes[i + 1]) + 0.114 * Double(bytes[i + 2])
+            alpha += Double(bytes[i + 3])
+        }
+        let coverage = alpha / Double(side * side * 255)
+        guard coverage > 0.02, coverage < 0.85 else { return false }
+        // Colours are stored multiplied by their alpha.
+        return light / alpha < 0.3
+    }
+}
+
 // MARK: Player presentation
 
 extension View {

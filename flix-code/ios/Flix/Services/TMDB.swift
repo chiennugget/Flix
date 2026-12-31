@@ -74,6 +74,10 @@ struct TMDBClient {
     func showFull(_ id: Int) async throws -> ShowDetail {
         try await get("/tv/\(id)", ["append_to_response": "credits,content_ratings,recommendations"])
     }
+    /// Posters without words on them, and English title logos.
+    func images(for title: Title) async throws -> TMDBImages {
+        try await get("/\(title.type.rawValue)/\(title.tmdbID)/images", ["include_image_language": "en,null"])
+    }
     func season(_ id: Int, _ number: Int) async throws -> SeasonDetail { try await get("/tv/\(id)/season/\(number)") }
 }
 
@@ -107,6 +111,16 @@ struct TMDBItem: Decodable {
                      year: date.count >= 4 ? String(date.prefix(4)) : nil,
                      rating: voteAverage, genreIDs: genreIds, date: date.isEmpty ? nil : date)
     }
+}
+
+struct TMDBImages: Decodable {
+    struct Item: Decodable {
+        let filePath: String
+        /// Language of the words on the image, nil when it has none.
+        let iso6391: String?
+    }
+    let posters: [Item]?
+    let logos: [Item]?
 }
 
 struct Genre: Decodable, Hashable {
