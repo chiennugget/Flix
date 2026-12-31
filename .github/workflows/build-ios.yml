@@ -17,7 +17,8 @@ concurrency:
 
 jobs:
   build:
-    runs-on: macos-15
+    # Intel, because the Apple silicon Macs often have no capacity. Same Xcode.
+    runs-on: macos-15-intel
     env:
       VERSION: 1.0.${{ github.run_number }}
       BUILD: ${{ github.run_number }}
