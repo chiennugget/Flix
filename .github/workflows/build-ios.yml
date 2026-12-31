@@ -49,15 +49,14 @@ jobs:
         run: |
           mkdir -p dist/Payload
           cp -R build/Build/Products/Release-iphoneos/Flix.app dist/Payload/
-          (cd dist && zip -qry Flix.ipa Payload)
+          (cd dist && zip -qry Flix.ipa Payload && unzip -tq Flix.ipa)
           python3 scripts/make_source.py dist/Flix.ipa "$VERSION" "$BUILD" "$TAG" dist/apps.json
 
-      - uses: actions/upload-artifact@v4
+      # Not zipped, so a phone downloads Flix.ipa itself, ready for SideStore.
+      - uses: actions/upload-artifact@v7
         with:
-          name: Flix-${{ env.VERSION }}
-          path: |
-            flix-code/ios/dist/Flix.ipa
-            flix-code/ios/dist/apps.json
+          path: flix-code/ios/dist/Flix.ipa
+          archive: false
 
       # Only main publishes. Branch builds just compile (and keep the .ipa as
       # a workflow artifact), so unmerged changes never reach SideStore.
